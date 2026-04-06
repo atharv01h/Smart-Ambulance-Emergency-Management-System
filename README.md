@@ -435,9 +435,9 @@ A passionate full-stack developer focused on creating innovative solutions for r
 - Emergency response systems
 
 ### Contact & Links
-- GitHub: [github.com/atharvhatwar](https://github.com)
-- LinkedIn: [linkedin.com/in/atharvhatwar](https://linkedin.com)
-- Email: atharv.hatwar@email.com
+- GitHub: [github.com/atharv01h](https://github.com/atharv01h)
+- LinkedIn: [https://www.linkedin.com/in/atharv-hatwar-568047194/](https://www.linkedin.com/in/atharv-hatwar-568047194/)
+- Email: atharvhatwar02@gmail.com
 
 ---
 
