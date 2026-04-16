@@ -43,32 +43,37 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
   const [showRoute, setShowRoute] = useState(false);
   const [routeProgress, setRouteProgress] = useState(0);
 
-  // Derive selected ambulance from selected ID
-  const selectedAmbulance = ambulances.find(amb => amb.id === selectedAmbulanceId);
+  const selectedAmbulance = ambulances.find((amb) => amb.id === selectedAmbulanceId);
 
+  // Restore saved ambulance on mount only
   useEffect(() => {
     const saved = getSelectedAmbulance();
     if (saved) {
       setSelectedAmbulanceId(saved);
     }
-    const timer = setInterval(() => {
+  }, []);
+
+  // Polling effect — restarts whenever selectedAmbulanceId changes
+  useEffect(() => {
+    const tick = () => {
       setAmbulances(getAmbulances());
       setRequests(getEmergencyRequests().filter((r) => r.status !== 'completed'));
 
-      // Check for active ride
-      if (saved) {
-        const amb = getAmbulance(saved);
+      if (selectedAmbulanceId) {
+        const amb = getAmbulance(selectedAmbulanceId);
         if (amb?.currentRideId) {
           const ride = getEmergencyRequest(amb.currentRideId);
-          setActiveRide(ride);
+          setActiveRide(ride ?? null);
         } else {
           setActiveRide(null);
         }
       }
-    }, 500);
+    };
 
+    tick(); // run immediately so UI is fresh
+    const timer = setInterval(tick, 500);
     return () => clearInterval(timer);
-  }, []);
+  }, [selectedAmbulanceId]);
 
   const handleAmbulanceSelect = (id: string) => {
     setSelectedAmbulanceId(id);
@@ -78,7 +83,6 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
   const handleAcceptRide = (requestId: string) => {
     if (!selectedAmbulanceId) return;
 
-    // Update ambulance
     updateAmbulance(selectedAmbulanceId, {
       status: 'assigned',
       currentRideId: requestId,
@@ -86,11 +90,14 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
       gpsLng: 72.8479,
     });
 
-    // Update request
     updateEmergencyRequest(requestId, {
       status: 'assigned',
       ambulanceId: selectedAmbulanceId,
     });
+
+    // Set activeRide immediately without waiting for next poll
+    const updatedRide = getEmergencyRequest(requestId);
+    setActiveRide(updatedRide ?? null);
 
     setAmbulances(getAmbulances());
     setRequests(getEmergencyRequests().filter((r) => r.status !== 'completed'));
@@ -156,6 +163,7 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
 
     setShowRoute(false);
     setRouteProgress(0);
+    setActiveRide(null);
     setAmbulances(getAmbulances());
     setRequests(getEmergencyRequests().filter((r) => r.status !== 'completed'));
   };
@@ -165,9 +173,7 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
     onLogout();
   };
 
-  const currentAmbulance = selectedAmbulanceId
-    ? getAmbulance(selectedAmbulanceId)
-    : null;
+  const currentAmbulance = selectedAmbulanceId ? getAmbulance(selectedAmbulanceId) : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-background via-background to-accent/5 p-4 md:p-8">
@@ -176,7 +182,9 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
         <div className="flex justify-between items-start mb-10">
           <div>
             <h1 className="text-5xl font-bold text-foreground mb-2">Driver Operations</h1>
-            <p className="text-muted-foreground text-lg">Accept calls, navigate routes, and coordinate traffic signals</p>
+            <p className="text-muted-foreground text-lg">
+              Accept calls, navigate routes, and coordinate traffic signals
+            </p>
           </div>
           <div className="flex gap-3 flex-col sm:flex-row">
             <Button
@@ -209,7 +217,8 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
                 <SelectContent className="bg-card border-border">
                   {ambulances.map((amb) => (
                     <SelectItem key={amb.id} value={amb.id}>
-                      <span className="font-medium">{amb.number}</span> • <span className="text-sm">{amb.status}</span>
+                      <span className="font-medium">{amb.number}</span> •{' '}
+                      <span className="text-sm">{amb.status}</span>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -217,11 +226,13 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
             </div>
             {selectedAmbulance && (
               <div className="ml-auto pt-6">
-                <div className={`px-4 py-2 rounded-full border text-sm font-medium ${
-                  selectedAmbulance.status === 'active' 
-                    ? 'bg-green-900/30 text-green-200 border-green-700' 
-                    : 'bg-blue-900/30 text-blue-200 border-blue-700'
-                }`}>
+                <div
+                  className={`px-4 py-2 rounded-full border text-sm font-medium ${
+                    selectedAmbulance.status === 'active'
+                      ? 'bg-green-900/30 text-green-200 border-green-700'
+                      : 'bg-blue-900/30 text-blue-200 border-blue-700'
+                  }`}
+                >
                   {selectedAmbulance.status === 'active' ? '🚨 In Emergency' : '✓ Available'}
                 </div>
               </div>
@@ -230,9 +241,8 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
         </Card>
 
         <div className="grid md:grid-cols-3 gap-6">
-          {/* Incoming Requests */}
+          {/* Main Content */}
           <div className="md:col-span-2 space-y-6">
-            {/* Active Ride Status */}
             {activeRide && showRoute ? (
               <>
                 <RouteMap
@@ -254,24 +264,37 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
                   <div className="space-y-4 mb-6">
                     {/* Patient Information */}
                     <div className="bg-card border border-border/50 p-4 rounded-lg">
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Patient Name</p>
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">
+                        Patient Name
+                      </p>
                       <p className="font-bold text-foreground text-lg">{activeRide.patientName}</p>
                       <p className="text-xs text-muted-foreground mt-2">
-                        Emergency Type: <span className="text-foreground font-semibold capitalize">{activeRide.emergencyType === 'cardiac' ? 'Cardiac Emergency' : 'General Emergency'}</span>
+                        Emergency Type:{' '}
+                        <span className="text-foreground font-semibold capitalize">
+                          {activeRide.emergencyType === 'cardiac'
+                            ? 'Cardiac Emergency'
+                            : 'General Emergency'}
+                        </span>
                       </p>
                     </div>
 
                     {/* Location Information */}
                     <div className="grid grid-cols-2 gap-3">
                       <div className="bg-card border border-border/50 p-3 rounded-lg">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Pickup Location</p>
+                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+                          Pickup Location
+                        </p>
                         <div className="flex items-start gap-2">
                           <MapPin className="w-4 h-4 text-accent mt-0.5 flex-shrink-0" />
-                          <p className="font-semibold text-foreground text-sm">{activeRide.pickupLocation}</p>
+                          <p className="font-semibold text-foreground text-sm">
+                            {activeRide.pickupLocation}
+                          </p>
                         </div>
                       </div>
                       <div className="bg-card border border-border/50 p-3 rounded-lg">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Destination</p>
+                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+                          Destination
+                        </p>
                         <div className="flex items-start gap-2">
                           <AlertCircle className="w-4 h-4 text-red-400 mt-0.5 flex-shrink-0" />
                           <p className="font-semibold text-foreground text-sm">
@@ -294,7 +317,6 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
                         Hospital Destination
                       </h3>
                       <div className="grid grid-cols-2 gap-3">
-                        {/* Hospital Name & Address */}
                         <div className="col-span-2">
                           {activeRide.hospital === 'irwin' && (
                             <>
@@ -305,39 +327,55 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
                           {activeRide.hospital === 'pdmc' && (
                             <>
                               <p className="text-foreground font-bold text-lg">PDMC Hospital</p>
-                              <p className="text-muted-foreground text-sm">Marine Drive, Coastal Area</p>
+                              <p className="text-muted-foreground text-sm">
+                                Marine Drive, Coastal Area
+                              </p>
                             </>
                           )}
                           {activeRide.hospital === 'dayasagar' && (
                             <>
                               <p className="text-foreground font-bold text-lg">Dayasagar Hospital</p>
-                              <p className="text-muted-foreground text-sm">Downtown Hub, Central City</p>
+                              <p className="text-muted-foreground text-sm">
+                                Downtown Hub, Central City
+                              </p>
                             </>
                           )}
                         </div>
 
-                        {/* Distance and ETA */}
                         <div className="bg-card border border-accent/30 rounded-lg p-3">
-                          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Distance</p>
-                          {activeRide.hospital === 'irwin' && <p className="text-2xl font-bold text-accent">2.5 km</p>}
-                          {activeRide.hospital === 'pdmc' && <p className="text-2xl font-bold text-accent">3.2 km</p>}
-                          {activeRide.hospital === 'dayasagar' && <p className="text-2xl font-bold text-accent">2.8 km</p>}
+                          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">
+                            Distance
+                          </p>
+                          {activeRide.hospital === 'irwin' && (
+                            <p className="text-2xl font-bold text-accent">2.5 km</p>
+                          )}
+                          {activeRide.hospital === 'pdmc' && (
+                            <p className="text-2xl font-bold text-accent">3.2 km</p>
+                          )}
+                          {activeRide.hospital === 'dayasagar' && (
+                            <p className="text-2xl font-bold text-accent">2.8 km</p>
+                          )}
                         </div>
 
                         <div className="bg-card border border-green-500/30 rounded-lg p-3">
-                          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">ETA</p>
+                          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">
+                            ETA
+                          </p>
                           <p className="text-2xl font-bold text-green-400">
                             {Math.max(1, Math.floor((100 - routeProgress) / 12))} min
                           </p>
                         </div>
 
-                        {/* Contact and Status */}
                         <div className="col-span-2">
                           <p className="text-sm text-foreground mb-2">
-                            <span className="text-muted-foreground">Contact:</span> <span className="font-semibold">+91-XXXX-XXXXX</span>
+                            <span className="text-muted-foreground">Contact:</span>{' '}
+                            <span className="font-semibold">+91-XXXX-XXXXX</span>
                           </p>
                           <p className="text-sm text-foreground">
-                            <span className="text-muted-foreground">Status:</span> <span className="font-semibold text-green-400">24/7 Emergency Available</span>
+                            <span className="text-muted-foreground">Status:</span>{' '}
+                            <span className="font-semibold text-green-400">
+                              24/7 Emergency Available
+                            </span>
                           </p>
                         </div>
                       </div>
@@ -345,14 +383,18 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
 
                     {/* Progress */}
                     <div className="bg-card border border-border/50 p-3 rounded-lg">
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Journey Progress</p>
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
+                        Journey Progress
+                      </p>
                       <div className="w-full bg-background rounded-full h-2 overflow-hidden">
-                        <div 
+                        <div
                           className="h-full bg-gradient-to-r from-accent to-primary transition-all duration-300"
                           style={{ width: `${routeProgress}%` }}
                         />
                       </div>
-                      <p className="text-xs text-muted-foreground mt-2">{Math.round(routeProgress)}% Complete</p>
+                      <p className="text-xs text-muted-foreground mt-2">
+                        {Math.round(routeProgress)}% Complete
+                      </p>
                     </div>
                   </div>
 
@@ -368,100 +410,95 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
                 <TrafficControl ambulanceId={selectedAmbulanceId} />
               </>
             ) : (
-              <>
-                <Card className="p-6 border-border bg-card/50 backdrop-blur border-2">
-                  <h2 className="text-xl font-bold text-foreground mb-6 flex items-center gap-2">
-                    <AlertCircle className="w-5 h-5 text-accent animate-pulse" />
-                    Emergency Dispatch Queue
-                  </h2>
+              <Card className="p-6 border-border bg-card/50 backdrop-blur border-2">
+                <h2 className="text-xl font-bold text-foreground mb-6 flex items-center gap-2">
+                  <AlertCircle className="w-5 h-5 text-accent animate-pulse" />
+                  Emergency Dispatch Queue
+                </h2>
 
-                  {requests.length === 0 ? (
-                    <div className="text-center py-12">
-                      <AlertCircle className="w-12 h-12 text-muted-foreground mx-auto mb-3 opacity-50" />
-                      <p className="text-muted-foreground text-lg">No pending requests</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {requests
-                        .filter((r) => r.status === 'waiting')
-                        .map((request) => (
-                          <div
-                            key={request.id}
-                            className="p-5 bg-card border border-border/50 rounded-lg hover:border-yellow-500/50 hover:bg-card/70 transition-all"
-                          >
-                            <div className="flex justify-between items-start mb-3">
-                              <div>
-                                <p className="font-semibold text-foreground">
-                                  {request.patientName}
-                                </p>
-                                <p className="text-sm text-muted-foreground">
-                                  {request.emergencyType === 'cardiac' ? '🏥 Cardiac' : '⚕️ General'}
-                                </p>
-                              </div>
-                              <span className="text-xs px-2 py-1 rounded bg-yellow-900/30 text-yellow-200 border border-yellow-700">
-                                Waiting
-                              </span>
+                {requests.length === 0 ? (
+                  <div className="text-center py-12">
+                    <AlertCircle className="w-12 h-12 text-muted-foreground mx-auto mb-3 opacity-50" />
+                    <p className="text-muted-foreground text-lg">No pending requests</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {requests
+                      .filter((r) => r.status === 'waiting')
+                      .map((request) => (
+                        <div
+                          key={request.id}
+                          className="p-5 bg-card border border-border/50 rounded-lg hover:border-yellow-500/50 hover:bg-card/70 transition-all"
+                        >
+                          <div className="flex justify-between items-start mb-3">
+                            <div>
+                              <p className="font-semibold text-foreground">{request.patientName}</p>
+                              <p className="text-sm text-muted-foreground">
+                                {request.emergencyType === 'cardiac' ? '🏥 Cardiac' : '⚕️ General'}
+                              </p>
                             </div>
-                            <p className="text-sm text-muted-foreground mb-3">
-                              📍 {request.pickupLocation}
-                            </p>
-                            <Button
-                              onClick={() => handleAcceptRide(request.id)}
-                              disabled={!selectedAmbulanceId}
-                              className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold transition-all duration-200 disabled:opacity-50"
-                            >
-                              ✓ Accept & Dispatch
-                            </Button>
+                            <span className="text-xs px-2 py-1 rounded bg-yellow-900/30 text-yellow-200 border border-yellow-700">
+                              Waiting
+                            </span>
                           </div>
-                        ))}
-                      {requests.filter((r) => r.status === 'assigned').length > 0 && (
-                        <>
-                          <h3 className="font-semibold text-foreground mt-6 mb-3">
-                            Assigned Rides
-                          </h3>
-                          {requests
-                            .filter((r) => r.status === 'assigned')
-                            .map((request) => (
-                              <div
-                                key={request.id}
-                                className="p-4 bg-background/50 border border-border rounded-lg"
-                              >
-                                <div className="flex justify-between items-start mb-3">
-                                  <div>
-                                    <p className="font-semibold text-foreground">
-                                      {request.patientName}
-                                    </p>
-                                    <p className="text-sm text-muted-foreground">
-                                      Ambulance: {request.ambulanceId}
-                                    </p>
-                                  </div>
-                                  <span className="text-xs px-2 py-1 rounded bg-blue-900/30 text-blue-200 border border-blue-700">
-                                    Assigned
-                                  </span>
+                          <p className="text-sm text-muted-foreground mb-3">
+                            📍 {request.pickupLocation}
+                          </p>
+                          <Button
+                            onClick={() => handleAcceptRide(request.id)}
+                            disabled={!selectedAmbulanceId}
+                            className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold transition-all duration-200 disabled:opacity-50"
+                          >
+                            ✓ Accept & Dispatch
+                          </Button>
+                        </div>
+                      ))}
+
+                    {requests.filter((r) => r.status === 'assigned').length > 0 && (
+                      <>
+                        <h3 className="font-semibold text-foreground mt-6 mb-3">Assigned Rides</h3>
+                        {requests
+                          .filter((r) => r.status === 'assigned')
+                          .map((request) => (
+                            <div
+                              key={request.id}
+                              className="p-4 bg-background/50 border border-border rounded-lg"
+                            >
+                              <div className="flex justify-between items-start mb-3">
+                                <div>
+                                  <p className="font-semibold text-foreground">
+                                    {request.patientName}
+                                  </p>
+                                  <p className="text-sm text-muted-foreground">
+                                    Ambulance: {request.ambulanceId}
+                                  </p>
                                 </div>
-                                <p className="text-sm text-muted-foreground mb-3">
-                                  📍 {request.pickupLocation}
-                                </p>
-                                {request.ambulanceId === selectedAmbulanceId && (
-                                  <Button
-                                    onClick={handleStartRide}
-                                    className="w-full bg-accent hover:bg-accent/80 text-accent-foreground"
-                                  >
-                                    Start Emergency Ride
-                                  </Button>
-                                )}
+                                <span className="text-xs px-2 py-1 rounded bg-blue-900/30 text-blue-200 border border-blue-700">
+                                  Assigned
+                                </span>
                               </div>
-                            ))}
-                        </>
-                      )}
-                    </div>
-                  )}
-                </Card>
-              </>
+                              <p className="text-sm text-muted-foreground mb-3">
+                                📍 {request.pickupLocation}
+                              </p>
+                              {request.ambulanceId === selectedAmbulanceId && (
+                                <Button
+                                  onClick={handleStartRide}
+                                  className="w-full bg-accent hover:bg-accent/80 text-accent-foreground"
+                                >
+                                  Start Emergency Ride
+                                </Button>
+                              )}
+                            </div>
+                          ))}
+                      </>
+                    )}
+                  </div>
+                )}
+              </Card>
             )}
           </div>
 
-          {/* Ambulance Status */}
+          {/* Ambulance Status Sidebar */}
           <Card className="p-6 border-border bg-card h-fit">
             <h2 className="text-xl font-bold text-foreground mb-4">
               <Truck className="w-5 h-5 inline mr-2" />
@@ -472,9 +509,7 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
               <div className="space-y-4">
                 <div>
                   <p className="text-sm text-muted-foreground">Vehicle</p>
-                  <p className="text-lg font-semibold text-foreground">
-                    {currentAmbulance.number}
-                  </p>
+                  <p className="text-lg font-semibold text-foreground">{currentAmbulance.number}</p>
                 </div>
 
                 <div>
@@ -507,15 +542,11 @@ export default function DriverDashboard({ onViewCentral, onLogout }: DriverDashb
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <p className="text-xs text-muted-foreground">Requests</p>
-                      <p className="text-lg font-bold text-foreground">
-                        {requests.length}
-                      </p>
+                      <p className="text-lg font-bold text-foreground">{requests.length}</p>
                     </div>
                     <div>
                       <p className="text-xs text-muted-foreground">Active</p>
-                      <p className="text-lg font-bold text-foreground">
-                        {activeRide ? 1 : 0}
-                      </p>
+                      <p className="text-lg font-bold text-foreground">{activeRide ? 1 : 0}</p>
                     </div>
                   </div>
                 </div>
